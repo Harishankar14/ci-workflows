@@ -120,7 +120,13 @@ runs:
           cmake make git \
           libopenmpi-dev libomp-dev libnuma-dev libblas-dev liblapack-dev \
           libgit2-dev g++-11
-
+    
+    #Checks whether BioDynamo has moved ahead of the pinned recipe tag without
+    #cloning the repo (git ls-remote only fetches ref hashes over the HTTP). If 
+    #new commits exist on master or on a matching PR branch for cross repo PRs
+    #we kind of flag the overlay to be set as true, so that the later steps 
+    #build incrementally over rebuild on top of the prebuilt recipe instead of 
+    #waiting for a new tag in cell.yaml.
     - name: Resolve target BioDynaMo commit
       id: target
       shell: bash
@@ -191,6 +197,9 @@ runs:
           echo "target_repo=${target_repo}"
         } >> "$GITHUB_OUTPUT"
 
+    #Cache finished overlay installs by exact target commit SHA so we only pay 
+    # the ~2 min incremental compile once per BioDyanMo commit; subsequent runs.
+    # restore $GITHUB_WORKSPACE/biodynamo directly and skip setup-recipe + build.
     - name: Restore cached BioDynaMo overlay
       id: overlay-cache
       if: steps.target.outputs.overlay == 'true'
@@ -258,7 +267,10 @@ runs:
         if [[ -d "${GITHUB_WORKSPACE}/.install.pre-biodynamo" ]]; then
           mv "${GITHUB_WORKSPACE}/.install.pre-biodynamo" "${GITHUB_WORKSPACE}/install"
         fi
-
+    # Incrementally rebuilds BioDynaMo at target_sha on top of the base recipe
+    # Reuse the base receipe's bundled third_party/root (skipping the 300 MB download)
+    # and match recipes/biodynamo/build.py's _recipe_work layout and
+    # CMake flags so the base recipe's ccache hits on every unchanged file.
     - name: Build incremental BioDynaMo overlay
       if: steps.target.outputs.overlay == 'true' && steps.overlay-cache.outputs.cache-hit != 'true'
       shell: bash
